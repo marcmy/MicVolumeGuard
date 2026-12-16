@@ -42,19 +42,32 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Config>, Strin
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         let key = arg.trim_start_matches('-').to_ascii_lowercase();
-        let mut value = || args.next().ok_or_else(|| format!("Missing value for {arg}"));
-        let percent = |s: String| s.parse::<u8>().ok().filter(|v| *v <= 100)
-            .ok_or_else(|| format!("Expected percentage 0–100, got {s}"));
+        let mut value = || {
+            args.next()
+                .ok_or_else(|| format!("Missing value for {arg}"))
+        };
+        let percent = |s: String| {
+            s.parse::<u8>()
+                .ok()
+                .filter(|v| *v <= 100)
+                .ok_or_else(|| format!("Expected percentage 0–100, got {s}"))
+        };
         match key.as_str() {
             "help" | "h" | "?" => return Ok(None),
             "targetpercent" | "target-percent" => {
                 let s = value()?;
-                c.target = if s.eq_ignore_ascii_case("current") { Target::Current }
-                    else { Target::Percent(percent(s)?) };
+                c.target = if s.eq_ignore_ascii_case("current") {
+                    Target::Current
+                } else {
+                    Target::Percent(percent(s)?)
+                };
             }
             "tolerancepercent" | "tolerance-percent" => c.tolerance = percent(value()?)?,
             "pollms" | "poll-ms" => {
-                c.retry_ms = value()?.parse::<u64>().ok().filter(|v| (50..=5000).contains(v))
+                c.retry_ms = value()?
+                    .parse::<u64>()
+                    .ok()
+                    .filter(|v| (50..=5000).contains(v))
                     .ok_or("PollMs must be between 50 and 5000")?;
             }
             "restoreanychange" | "restore-any-change" => c.restore_any = true,
@@ -67,7 +80,10 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Config>, Strin
             }
             "logpath" | "log-path" => c.log = value()?.into(),
             "role" => {
-                if !matches!(value()?.to_ascii_lowercase().as_str(), "console" | "multimedia" | "communications") {
+                if !matches!(
+                    value()?.to_ascii_lowercase().as_str(),
+                    "console" | "multimedia" | "communications"
+                ) {
                     return Err("Invalid legacy role".into());
                 }
             }
@@ -134,12 +150,27 @@ mod tests {
         assert_eq!(c.tolerance, 2);
         assert!(c.restore_any && c.restore_mute);
         assert_eq!(c.priority, "high");
-        assert_eq!(parse(args("")).unwrap().unwrap().target, Target::Percent(100));
-        assert_eq!(parse(args("--target-percent current")).unwrap().unwrap().target, Target::Current);
+        assert_eq!(
+            parse(args("")).unwrap().unwrap().target,
+            Target::Percent(100)
+        );
+        assert_eq!(
+            parse(args("--target-percent current"))
+                .unwrap()
+                .unwrap()
+                .target,
+            Target::Current
+        );
     }
     #[test]
     fn invalid_arguments_rejected() {
-        for s in ["--target-percent 101", "--target-percent", "--poll-ms 49", "--tolerance-percent -1", "--unknown"] {
+        for s in [
+            "--target-percent 101",
+            "--target-percent",
+            "--poll-ms 49",
+            "--tolerance-percent -1",
+            "--unknown",
+        ] {
             assert!(parse(args(s)).is_err(), "{s}");
         }
     }
