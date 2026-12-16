@@ -9,19 +9,27 @@ use std::{
 use windows::{
     core::{implement, w, Result, GUID, PCWSTR},
     Win32::{
-        Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE},
+        Foundation::{CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, PROPERTYKEY},
         Media::Audio::{
-            eCapture, eCommunications, eConsole, EDataFlow, ERole, IMMDevice, IMMDeviceEnumerator,
-            IMMNotificationClient, IMMNotificationClient_Impl, MMDeviceEnumerator, DEVICE_STATE,
-            AUDIO_VOLUME_NOTIFICATION_DATA,
-            Endpoints::{IAudioEndpointVolume, IAudioEndpointVolumeCallback, IAudioEndpointVolumeCallback_Impl},
+            eCapture, eCommunications, eConsole, EDataFlow, ERole,
+            Endpoints::{
+                IAudioEndpointVolume, IAudioEndpointVolumeCallback,
+                IAudioEndpointVolumeCallback_Impl,
+            },
+            IMMDevice, IMMDeviceEnumerator, IMMNotificationClient, IMMNotificationClient_Impl,
+            MMDeviceEnumerator, AUDIO_VOLUME_NOTIFICATION_DATA, DEVICE_STATE,
         },
         System::{
-            Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED},
+            Com::{
+                CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+                COINIT_MULTITHREADED,
+            },
             SystemInformation::GetLocalTime,
-            Threading::{CreateMutexW, GetCurrentProcess, SetPriorityClass, ABOVE_NORMAL_PRIORITY_CLASS, HIGH_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS},
+            Threading::{
+                CreateMutexW, GetCurrentProcess, SetPriorityClass, ABOVE_NORMAL_PRIORITY_CLASS,
+                HIGH_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS,
+            },
         },
-        UI::Shell::PropertiesSystem::PROPERTYKEY,
     },
 };
 
@@ -51,27 +59,41 @@ impl DeviceEvents {
     }
 }
 impl IMMNotificationClient_Impl for DeviceEvents_Impl {
-    fn OnDeviceStateChanged(&self, _: &PCWSTR, _: DEVICE_STATE) -> Result<()> { self.signal() }
-    fn OnDeviceAdded(&self, _: &PCWSTR) -> Result<()> { self.signal() }
-    fn OnDeviceRemoved(&self, _: &PCWSTR) -> Result<()> { self.signal() }
+    fn OnDeviceStateChanged(&self, _: &PCWSTR, _: DEVICE_STATE) -> Result<()> {
+        self.signal()
+    }
+    fn OnDeviceAdded(&self, _: &PCWSTR) -> Result<()> {
+        self.signal()
+    }
+    fn OnDeviceRemoved(&self, _: &PCWSTR) -> Result<()> {
+        self.signal()
+    }
     fn OnDefaultDeviceChanged(&self, flow: EDataFlow, role: ERole, _: &PCWSTR) -> Result<()> {
         if flow == eCapture && (role == eConsole || role == eCommunications) {
             self.signal()?;
         }
         Ok(())
     }
-    fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> Result<()> { Ok(()) }
+    fn OnPropertyValueChanged(&self, _: &PCWSTR, _: &PROPERTYKEY) -> Result<()> {
+        Ok(())
+    }
 }
 
 struct Com;
 impl Com {
     fn init() -> Result<Self> {
-        unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok()?; }
+        unsafe {
+            CoInitializeEx(None, COINIT_MULTITHREADED).ok()?;
+        }
         Ok(Self)
     }
 }
 impl Drop for Com {
-    fn drop(&mut self) { unsafe { CoUninitialize(); } }
+    fn drop(&mut self) {
+        unsafe {
+            CoUninitialize();
+        }
+    }
 }
 
 struct Instance(HANDLE);
@@ -85,7 +107,9 @@ impl Instance {
     }
 }
 impl Drop for Instance {
-    fn drop(&mut self) { let _ = unsafe { CloseHandle(self.0) }; }
+    fn drop(&mut self) {
+        let _ = unsafe { CloseHandle(self.0) };
+    }
 }
 
 struct Subscription {
@@ -96,12 +120,16 @@ impl Subscription {
     fn new(device: &IMMDevice, tx: &SyncSender<()>) -> Result<Self> {
         let volume: IAudioEndpointVolume = unsafe { device.Activate(CLSCTX_ALL, None)? };
         let callback: IAudioEndpointVolumeCallback = VolumeEvents(tx.clone()).into();
-        unsafe { volume.RegisterControlChangeNotify(&callback)?; }
+        unsafe {
+            volume.RegisterControlChangeNotify(&callback)?;
+        }
         Ok(Self { volume, callback })
     }
 }
 impl Drop for Subscription {
-    fn drop(&mut self) { let _ = unsafe { self.volume.UnregisterControlChangeNotify(&self.callback) }; }
+    fn drop(&mut self) {
+        let _ = unsafe { self.volume.UnregisterControlChangeNotify(&self.callback) };
+    }
 }
 
 struct Devices {
@@ -110,42 +138,72 @@ struct Devices {
 }
 impl Devices {
     fn new(tx: &SyncSender<()>) -> Result<Self> {
-        let enumerator: IMMDeviceEnumerator = unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };
+        let enumerator: IMMDeviceEnumerator =
+            unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)? };
         let callback: IMMNotificationClient = DeviceEvents(tx.clone()).into();
-        unsafe { enumerator.RegisterEndpointNotificationCallback(&callback)?; }
-        Ok(Self { enumerator, callback })
+        unsafe {
+            enumerator.RegisterEndpointNotificationCallback(&callback)?;
+        }
+        Ok(Self {
+            enumerator,
+            callback,
+        })
     }
     fn default(&self, role: ERole) -> Result<(String, IMMDevice)> {
         let device = unsafe { self.enumerator.GetDefaultAudioEndpoint(eCapture, role)? };
         let id = unsafe { device.GetId()? };
         let result = unsafe { id.to_string() };
-        unsafe { CoTaskMemFree(Some(id.0.cast())); }
+        unsafe {
+            CoTaskMemFree(Some(id.0.cast()));
+        }
         // An invalid UTF-16 ID is an unexpected system error rather than a usable endpoint.
-        let id = result.map_err(|_| windows::core::Error::from_hresult(windows::core::HRESULT(0x80070057u32 as i32)))?;
+        let id = result.map_err(|_| {
+            windows::core::Error::from_hresult(windows::core::HRESULT(0x80070057u32 as i32))
+        })?;
         Ok((id, device))
     }
 }
 impl Drop for Devices {
-    fn drop(&mut self) { let _ = unsafe { self.enumerator.UnregisterEndpointNotificationCallback(&self.callback) }; }
+    fn drop(&mut self) {
+        let _ = unsafe {
+            self.enumerator
+                .UnregisterEndpointNotificationCallback(&self.callback)
+        };
+    }
 }
 
 pub fn log(c: &Config, level: &str, message: &str) {
-    if c.log.as_os_str().is_empty() { return; }
+    if c.log.as_os_str().is_empty() {
+        return;
+    }
     if let Some(parent) = c.log.parent() {
-        if !parent.as_os_str().is_empty() { let _ = fs::create_dir_all(parent); }
+        if !parent.as_os_str().is_empty() {
+            let _ = fs::create_dir_all(parent);
+        }
     }
     let now = unsafe { GetLocalTime() };
-    let timestamp = format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond);
+    let timestamp = format!(
+        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+        now.wYear, now.wMonth, now.wDay, now.wHour, now.wMinute, now.wSecond
+    );
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&c.log) {
         let _ = writeln!(file, "[{timestamp}] [{level}] {message}");
     }
 }
 
-fn lookup(d: &Devices, role: ERole, label: &str, errors: &mut Vec<String>) -> Option<(String, IMMDevice)> {
+fn lookup(
+    d: &Devices,
+    role: ERole,
+    label: &str,
+    errors: &mut Vec<String>,
+) -> Option<(String, IMMDevice)> {
     match d.default(role) {
         Ok(device) => Some(device),
         Err(e) if e.code().0 as u32 == 0x80070490 => None,
-        Err(e) => { errors.push(format!("{label}: {e}")); None }
+        Err(e) => {
+            errors.push(format!("{label}: {e}"));
+            None
+        }
     }
 }
 
@@ -158,20 +216,29 @@ fn enforce(
 ) -> Result<()> {
     unsafe {
         let current = sub.volume.GetMasterVolumeLevelScalar()?;
-        if needs_restore(current, target, f32::from(c.tolerance) / 100.0, c.restore_any) {
+        if needs_restore(
+            current,
+            target,
+            f32::from(c.tolerance) / 100.0,
+            c.restore_any,
+        ) {
             sub.volume.SetMasterVolumeLevelScalar(target, &CONTEXT)?;
         }
         if c.restore_mute {
             let muted = sub.volume.GetMute()?.as_bool();
             let desired = *saved_mutes.entry(id.to_owned()).or_insert(muted);
-            if muted != desired { sub.volume.SetMute(desired, &CONTEXT)?; }
+            if muted != desired {
+                sub.volume.SetMute(desired, &CONTEXT)?;
+            }
         }
     }
     Ok(())
 }
 
 pub fn run(c: &Config) -> Result<()> {
-    let Some(_instance) = Instance::acquire()? else { return Ok(()); };
+    let Some(_instance) = Instance::acquire()? else {
+        return Ok(());
+    };
     let _com = Com::init()?;
     let priority = match c.priority.as_str() {
         "high" => HIGH_PRIORITY_CLASS,
@@ -206,7 +273,10 @@ pub fn run(c: &Config) -> Result<()> {
         if let Some(d) = &devices {
             let console = lookup(d, eConsole, "Default capture", &mut errors);
             let comm = lookup(d, eCommunications, "Communications capture", &mut errors);
-            let roles = (console.as_ref().map(|x| x.0.clone()), comm.as_ref().map(|x| x.0.clone()));
+            let roles = (
+                console.as_ref().map(|x| x.0.clone()),
+                comm.as_ref().map(|x| x.0.clone()),
+            );
             if last_roles.as_ref() != Some(&roles) {
                 log(c, "INFO", &format!("Capture endpoints changed: {roles:?}"));
                 last_roles = Some(roles);
@@ -214,22 +284,33 @@ pub fn run(c: &Config) -> Result<()> {
             if target.is_none() {
                 if let Some((_, device)) = &console {
                     let result = unsafe {
-                        device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)
+                        device
+                            .Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)
                             .and_then(|v| v.GetMasterVolumeLevelScalar())
                     };
                     match result {
-                        Ok(v) => { target = Some(v); log(c, "INFO", &format!("Captured target: {:.2}%", v * 100.0)); }
+                        Ok(v) => {
+                            target = Some(v);
+                            log(c, "INFO", &format!("Captured target: {:.2}%", v * 100.0));
+                        }
                         Err(e) => errors.push(format!("Read initial volume: {e}")),
                     }
                 }
             }
             let mut seen = HashSet::new();
             for (id, device) in console.into_iter().chain(comm) {
-                if !seen.insert(id.clone()) { continue; }
+                if !seen.insert(id.clone()) {
+                    continue;
+                }
                 if !subscriptions.contains_key(&id) {
                     match Subscription::new(&device, &tx) {
-                        Ok(s) => { subscriptions.insert(id.clone(), s); }
-                        Err(e) => { errors.push(format!("Subscribe {id}: {e}")); continue; }
+                        Ok(s) => {
+                            subscriptions.insert(id.clone(), s);
+                        }
+                        Err(e) => {
+                            errors.push(format!("Subscribe {id}: {e}"));
+                            continue;
+                        }
                     }
                 }
                 if let Some(t) = target {
@@ -249,12 +330,21 @@ pub fn run(c: &Config) -> Result<()> {
             }
         }
 
-        let timeout = if errors.is_empty() && target.is_some() { RECOVERY } else { retry };
+        let timeout = if errors.is_empty() && target.is_some() {
+            RECOVERY
+        } else {
+            retry
+        };
         if errors.is_empty() {
-            if last_error.take().is_some() { log(c, "INFO", "Capture device access recovered."); }
+            if last_error.take().is_some() {
+                log(c, "INFO", "Capture device access recovered.");
+            }
         } else {
             let msg = errors.join("; ");
-            if last_error.as_ref().map_or(true, |(old, at)| old != &msg || at.elapsed() >= Duration::from_secs(300)) {
+            if last_error
+                .as_ref()
+                .is_none_or(|(old, at)| old != &msg || at.elapsed() >= Duration::from_secs(300))
+            {
                 log(c, "WARN", &msg);
                 last_error = Some((msg, Instant::now()));
             }
@@ -272,9 +362,13 @@ mod tests {
     fn notifications_coalesce_and_ignore_own_changes() {
         let (tx, rx) = mpsc::sync_channel(1);
         let callback: IAudioEndpointVolumeCallback = VolumeEvents(tx).into();
-        let mut data = AUDIO_VOLUME_NOTIFICATION_DATA::default();
-        data.guidEventContext = CONTEXT;
-        unsafe { callback.OnNotify(&mut data).unwrap(); }
+        let mut data = AUDIO_VOLUME_NOTIFICATION_DATA {
+            guidEventContext: CONTEXT,
+            ..Default::default()
+        };
+        unsafe {
+            callback.OnNotify(&mut data).unwrap();
+        }
         assert!(rx.try_recv().is_err());
         data.guidEventContext = GUID::zeroed();
         unsafe {
