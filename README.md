@@ -1,68 +1,55 @@
 # MicVolumeGuard
 
-MicVolumeGuard is a small Windows PowerShell utility that keeps the current Windows default microphone volume pinned to a target percentage so automatic gain control or other apps cannot drift it away from your preferred level.
+A tiny Windows utility that prevents automatic gain control or other applications from changing your preferred microphone volume. The native Rust executable uses Windows Core Audio notifications instead of a continuously running PowerShell process.
 
-## What it does
+## Features
 
-- Watches both the current **Default Device** and **Default Communications Device** for Windows capture audio.
-- Re-resolves both defaults on every poll, so changing the default microphone in Windows automatically moves the guard to the new device.
-- Deduplicates the endpoints when both Windows defaults point to the same microphone.
-- Restores microphone volume when it moves outside a tolerance threshold.
-- Can optionally restore any change immediately and optionally restore mute state too.
-- Logs endpoint changes so it is visible when Windows switches either default microphone.
-- Installs as a Scheduled Task with optional auto-start at logon plus desktop shortcuts to start and stop the guard manually.
-- Writes lightweight runtime logs to `%LocalAppData%\MicVolumeGuard\MicVolumeGuard.log`.
-
-## Files
-
-- `Install.cmd` runs the installer with elevation.
-- `Install.ps1` prompts for the target percentage and whether the guard should auto-start at logon.
-- `MicVolumeGuard.ps1` is the long-running guard process.
-- `Uninstall.cmd` runs the uninstaller with elevation.
-- `Uninstall.ps1` removes the scheduled task, shortcuts, running guard process, and the default log file.
-
-## Requirements
-
-- Windows
-- Windows PowerShell 5.1 or newer
-- Permission to create a scheduled task
+- Watches both the default capture device and default communications capture device, deduplicating shared endpoints.
+- Follows default device changes automatically and keeps working if only one of the two roles is available.
+- By default, restores volume only when it falls more than the tolerance below the target. Optionally correct changes in either direction or restore each device's original mute state.
+- Uses event-driven notifications with a bounded queue, plus a 30-second recovery watchdog and faster retries on errors. The callbacks themselves never block or call Core Audio.
+- Runs in the user's interactive session at normal priority by default. The native scheduled task has no execution time limit.
+- Logs to %LOCALAPPDATA%\MicVolumeGuard\MicVolumeGuard.log and prevents simultaneous native/legacy instances.
 
 ## Install
 
-1. Extract the folder anywhere you want to keep it.
-2. Run `Install.cmd` as administrator.
-3. Enter the target microphone percentage.
-4. Choose whether the guard should auto-start at logon.
+1. Download the Windows native artifact from the [Native Rust workflow](https://github.com/marcmy/MicVolumeGuard/actions/workflows/native-rust.yml) and extract it to a permanent folder.
+2. Run Install.cmd, choose your target volume and whether to start at logon.
+3. Use the Start Mic Volume Guard and Stop Mic Volume Guard desktop shortcuts.
 
-The installer creates a scheduled task named `MicVolumeGuard` and two desktop shortcuts:
+The installer prefers MicVolumeGuard.exe if present, stops and replaces the previous scheduled task, and retains the existing task and shortcut names. It requires elevation for task registration; the native guard itself does not run elevated. The old PowerShell script remains available for source checkouts or rollback. Run Uninstall.cmd from the installed folder to remove the task and shortcuts.
 
-- `Start Mic Volume Guard`
-- `Stop Mic Volume Guard`
+## Run directly
 
-The guard follows both Windows capture defaults dynamically; there is no device or role selection to maintain after installation.
+    .\MicVolumeGuard.exe --target-percent 85 --tolerance-percent 1
 
-## Uninstall
+Options:
 
-Run `Uninstall.cmd` as administrator.
+| Argument | Default | Behavior |
+| --- | --- | --- |
+| --target-percent 0..100 or current | 100 | Explicit target or capture the initial normal default volume |
+| --tolerance-percent 0..100 | 1 | Allowed deviation in percentage points |
+| --restore-any-change | Off | Restore increases as well as decreases |
+| --also-restore-mute | Off | Restore the original mute state of each endpoint |
+| --poll-ms 50..5000 | 1000 | Retry interval after audio access errors (healthy watchdog is fixed at 30 seconds) |
+| --process-priority Normal, AboveNormal, High | Normal | Optional process priority |
+| --log-path PATH | LocalAppData log | Override the log file; an empty path disables logging |
 
-## Direct script usage
+Legacy PowerShell-style parameter names are accepted, including the ignored Role option. The release executable is windowless; use the log file for runtime diagnostics. Debug builds retain a console.
 
-You can also run the guard directly:
+## Build and test
 
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\MicVolumeGuard.ps1 -TargetPercent 100
-```
+Install the stable Rust MSVC toolchain and Visual Studio C++ build tools, then:
 
-Useful parameters:
+    cargo test --locked
+    cargo build --release --locked
 
-- `-TargetPercent <0-100>`
-- `-PollMs <milliseconds>`
-- `-TolerancePercent <0-100>`
-- `-RestoreAnyChange`
-- `-AlsoRestoreMute`
-- `-ProcessPriority Normal|AboveNormal|High`
-- `-LogPath <path>`
+Copy target\release\MicVolumeGuard.exe beside Install.cmd to install from source. The Windows CI packages the binary with the installation scripts and icon. The read-only integration smoke test is opt-in on a PC with a default microphone:
 
-`-Role` is retained only for compatibility with older scheduled tasks and direct invocations. Current MicVolumeGuard versions always follow both the normal default capture device and the default communications capture device.
+    cargo test --locked real_endpoint_smoke -- --ignored --nocapture
 
-If `-TargetPercent` is omitted, the script uses the current level of the normal Windows default microphone as its baseline.
+The smoke test reads volume/mute state and registers/unregisters callbacks; it does not set volume or mute.
+
+## Legacy implementation
+
+MicVolumeGuard.ps1 is retained for rollback and comparison. The installer falls back to it if the native executable is absent. The PowerShell installer and uninstaller run only on demand, not as part of normal native guard operation.

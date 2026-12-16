@@ -1,0 +1,18 @@
+[package]
+name = "mic-volume-guard"
+version = "0.2.0"
+edition = "2021"
+publish = false
+
+[[bin]]
+name = "MicVolumeGuard"
+path = "src/main.rs"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = ["implement", "Win32_Foundation", "Win32_Security", "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_System_Com", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_UI_Shell_PropertiesSystem"] }
+windows-core = "0.58"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
