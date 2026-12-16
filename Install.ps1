@@ -44,12 +44,14 @@ function Read-YesNo {
 
 $base = Split-Path -Parent $MyInvocation.MyCommand.Path
 $scriptPath = Join-Path $base 'MicVolumeGuard.ps1'
+$nativePath = Join-Path $base 'MicVolumeGuard.exe'
+$useNative = Test-Path -LiteralPath $nativePath
 $iconPath = Join-Path $base 'microphone.ico'
 $defaultLogDir = Join-Path $env:LocalAppData 'MicVolumeGuard'
 $defaultLogPath = Join-Path $defaultLogDir 'MicVolumeGuard.log'
 
-if (-not (Test-Path -LiteralPath $scriptPath)) {
-    throw "MicVolumeGuard.ps1 not found in: $base"
+if (-not $useNative -and -not (Test-Path -LiteralPath $scriptPath)) {
+    throw "Neither MicVolumeGuard.exe nor MicVolumeGuard.ps1 was found in: $base"
 }
 
 if (-not ('MicVolInstallHelper' -as [type])) {
@@ -180,15 +182,25 @@ $taskName = 'MicVolumeGuard'
 $taskDescription = "Keeps the current default and default communications microphone volumes fixed at $targetPercent% against AGC changes."
 $taskArgs = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$scriptPath`" -TargetPercent $targetPercent -PollMs 1000 -TolerancePercent 1 -ProcessPriority High -LogPath `"$defaultLogPath`""
 
-$action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $taskArgs
-$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew
-$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel Highest
+$action = if ($useNative) {
+    $nativeArgs = "--target-percent $targetPercent --tolerance-percent 1 --log-path ""$defaultLogPath"""
+    New-ScheduledTaskAction -Execute $nativePath -Argument $nativeArgs
+}
+else {
+    New-ScheduledTaskAction -Execute 'powershell.exe' -Argument $taskArgs
+}
+$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero)
+$runLevel = if ($useNative) { 'Limited' } else { 'Highest' }
+$principal = New-ScheduledTaskPrincipal -UserId $env:USERNAME -LogonType Interactive -RunLevel $runLevel
 $trigger = $null
 if ($autoStartAtLogOn) {
     $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
 }
 
 Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
+Get-CimInstance Win32_Process |
+    Where-Object { $_.Name -eq 'MicVolumeGuard.exe' -and $_.ExecutablePath -eq $nativePath } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
 
 $registerTaskSplat = @{
@@ -221,7 +233,7 @@ $startShortcut.Save()
 
 $stopShortcut = $wsh.CreateShortcut((Join-Path $desktop 'Stop Mic Volume Guard.lnk'))
 $stopShortcut.TargetPath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-$stopShortcut.Arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command "Stop-ScheduledTask -TaskName ''MicVolumeGuard'' -ErrorAction SilentlyContinue; Get-CimInstance Win32_Process | Where-Object { $_.Name -match ''^(powershell|pwsh)\.exe$'' -and $_.CommandLine -match ''MicVolumeGuard\.ps1'' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"'
+$stopShortcut.Arguments = '-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command "Stop-ScheduledTask -TaskName ''MicVolumeGuard'' -ErrorAction SilentlyContinue; Get-Process -Name MicVolumeGuard -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue; Get-CimInstance Win32_Process | Where-Object { $_.Name -match ''^(powershell|pwsh)\.exe$'' -and $_.CommandLine -match ''MicVolumeGuard\.ps1'' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"'
 if (Test-Path -LiteralPath $iconPath) {
     $stopShortcut.IconLocation = "$iconPath,0"
 }

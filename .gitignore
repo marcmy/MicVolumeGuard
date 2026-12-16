@@ -4,3 +4,6 @@ Desktop.ini
 .vscode/
 AGENTS.md
 release-assets/
+
+/target/
+/dist/

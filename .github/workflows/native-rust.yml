@@ -1,0 +1,39 @@
+name: Native Rust
+on:
+  push:
+    branches: [main]
+    paths: ['Cargo.toml', 'Cargo.lock', 'src/**', '*.ps1', '.github/workflows/native-rust.yml']
+  pull_request:
+    paths: ['Cargo.toml', 'Cargo.lock', 'src/**', '*.ps1', '.github/workflows/native-rust.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and test
+        shell: pwsh
+        run: |
+          rustc --version
+          cargo test --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package native distribution
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist | Out-Null
+          Copy-Item target/release/MicVolumeGuard.exe, Install.cmd, Install.ps1, Uninstall.cmd, Uninstall.ps1, microphone.ico, README.md -Destination dist
+          Get-Item dist/MicVolumeGuard.exe | Select-Object Name, Length
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: MicVolumeGuard-native-windows
+          path: dist/
+          if-no-files-found: error

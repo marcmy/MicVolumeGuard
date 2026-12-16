@@ -28,6 +28,9 @@ try {
 catch {
 }
 
+Get-Process -Name MicVolumeGuard -ErrorAction SilentlyContinue |
+    Stop-Process -Force -ErrorAction SilentlyContinue
+
 $desktop = [Environment]::GetFolderPath('Desktop')
 Remove-Item -LiteralPath (Join-Path $desktop 'Start Mic Volume Guard.lnk') -Force -ErrorAction SilentlyContinue
 Remove-Item -LiteralPath (Join-Path $desktop 'Stop Mic Volume Guard.lnk') -Force -ErrorAction SilentlyContinue
