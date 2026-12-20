@@ -6,6 +6,9 @@ on:
   pull_request:
     paths: ['Cargo.toml', 'Cargo.lock', 'src/**', '*.ps1', '*.cmd', 'microphone.ico', 'README.md', '.github/workflows/native-rust.yml']
   workflow_dispatch:
+  schedule:
+    # Refresh the native package before GitHub's 30-day artifact expiry.
+    - cron: '37 6 1,15 * *'
 
 permissions:
   contents: read
